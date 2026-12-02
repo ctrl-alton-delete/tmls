@@ -107,17 +107,36 @@ class SessionManager(
         view.onScreenUpdated()
     }
 
-    /** KB-8: [text] as one bracketed paste, then Enter a moment later (so TUIs see two events). */
+    /**
+     * KB-8: sends [text] as one paste. With [enter], through tmux on the host (`send_text`), which
+     * presses Enter 0.2 s after the paste on the host: Enter sent through the terminal can reach
+     * the host in the same read as the paste, and Claude Code then does not submit. That falls
+     * back to the terminal when it fails. Without [enter], a bracketed paste through the terminal.
+     */
     fun sendText(tab: Tab, text: String, enter: Boolean) {
         if (tab.ended != null) return
-        val clean = text.replace(Regex("[\u001b\u0080-\u009f]"), "").replace(Regex("\r?\n"), "\r")
-        tab.session.write("\u001b[200~$clean\u001b[201~")
-        if (enter) main.postDelayed({ if (tab.ended == null) tab.session.write("\r") }, ENTER_DELAY_MS)
+        if (enter) {
+            background.execute {
+                runCatching { dev.tmls.core.sendText(tab.host, tab.name, text) }.onFailure {
+                    Log.i(TAG, "send through tmux on ${tab.host}: ${it.message}; through the terminal instead")
+                    main.post { pasteInTerminal(tab, text, enter = true) }
+                }
+            }
+        } else {
+            pasteInTerminal(tab, text, enter = false)
+        }
         if (text.isNotBlank()) {
             history.remove(text)
             history.add(0, text)
             while (history.size > HISTORY) history.removeAt(history.lastIndex)
         }
+    }
+
+    private fun pasteInTerminal(tab: Tab, text: String, enter: Boolean) {
+        if (tab.ended != null) return
+        val clean = text.replace(Regex("[\u001b\u0080-\u009f]"), "").replace(Regex("\r?\n"), "\r")
+        tab.session.write("\u001b[200~$clean\u001b[201~")
+        if (enter) main.postDelayed({ if (tab.ended == null) tab.session.write("\r") }, ENTER_DELAY_MS)
     }
 
     private fun newSession(host: String, name: String): TerminalSession {
@@ -194,7 +213,7 @@ class SessionManager(
         private const val TAG = "tmls"
         const val TRANSCRIPT_ROWS = 2000
         private const val HISTORY = 30
-        private const val ENTER_DELAY_MS = 120L
+        private const val ENTER_DELAY_MS = 500L
         private const val PREFIX_TRIES = 5
         private const val PREFIX_WAIT_MS = 2_000L
 

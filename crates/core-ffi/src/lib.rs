@@ -120,6 +120,29 @@ pub fn prefix_argv(host: String) -> Vec<String> {
     ssh_argv(host, "tmux show-options -gv prefix".to_string())
 }
 
+/// KB-8: types `text` into session `name` on `host` and presses Enter, the way desktop tmls
+/// sends (`tmux::send_text_argv`): a paste buffer on the host, pasted as a bracketed paste
+/// when the program asks for one, then Enter 0.2 s later on the host itself. Sending Enter
+/// through the terminal instead lets ssh deliver it in the same read as the paste, and Claude
+/// Code then takes it for part of the paste and does not submit.
+#[uniffi::export]
+pub fn send_text(host: String, name: String, text: String) -> Result<(), CoreError> {
+    let key = client_core::listing::SessionKey { host, name };
+    let argv = client_core::tmux::send_text_argv(&key, None, &client_core::tmux::buffer_name(), LOCAL_NAME);
+    client_core::tmux::run_with_stdin(&argv, text.as_bytes(), std::time::Duration::from_secs(20))
+        .map(|_| ())
+        .map_err(|e| CoreError::Failed { reason: format!("{e:#}") })
+}
+
+/// The argv that prints the names of `host`'s tmux sessions, one per line, and nothing (not
+/// an error) when its tmux has no server running. M2's stopgap for the session list (M3).
+#[uniffi::export]
+pub fn list_sessions_argv(host: String) -> Vec<String> {
+    ssh_argv(host, LIST_SESSIONS.to_string())
+}
+
+const LIST_SESSIONS: &str = "tmux list-sessions -F '#{session_name}' 2>/dev/null; true";
+
 /// One word for a POSIX shell: as it is when it only has safe characters, else in single quotes.
 fn shell_quote(word: &str) -> String {
     let safe = !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./@%+=,".contains(&b));
@@ -137,6 +160,13 @@ pub fn run(argv: Vec<String>, timeout_ms: u64) -> Result<String, CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_sessions_asks_tmux_on_the_host() {
+        let argv = list_sessions_argv("desk".into());
+        assert_eq!(argv.last().map(String::as_str), Some(LIST_SESSIONS));
+        assert!(argv.contains(&"desk".to_string()));
+    }
 
     #[test]
     fn version_names_the_crate_version() {

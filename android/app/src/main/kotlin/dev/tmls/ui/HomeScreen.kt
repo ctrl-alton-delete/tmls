@@ -21,7 +21,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.AssistChip
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,7 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import dev.tmls.core.listSessionsArgv
+import dev.tmls.core.run
 import dev.tmls.core.sessionNameProblem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import dev.tmls.settings.Settings
 import dev.tmls.term.SessionManager
 
@@ -56,12 +63,22 @@ fun HomeScreen(
     var name by remember { mutableStateOf(settings.lastSession.ifEmpty { "main" }) }
     var hostMenu by remember { mutableStateOf(false) }
     val problem = if (name.isEmpty()) null else runCatching { sessionNameProblem(name) }.getOrNull()
+    // the host's sessions (a stopgap until M3's session list): null while loading
+    var listing by remember { mutableStateOf<Result<List<String>>?>(null) }
+    var refresh by remember { mutableStateOf(0) }
+    LaunchedEffect(host, refresh) {
+        listing = null
+        if (host.isEmpty()) return@LaunchedEffect
+        listing = withContext(Dispatchers.IO) {
+            runCatching { run(listSessionsArgv(host), 20_000u).lines().map { it.trim() }.filter { it.isNotEmpty() } }
+        }
+    }
 
-    fun open() {
-        if (host.isEmpty() || name.isEmpty() || problem != null) return
+    fun open(session: String = name) {
+        if (host.isEmpty() || session.isEmpty() || runCatching { sessionNameProblem(session) }.getOrNull() != null) return
         settings.lastHost = host
-        settings.lastSession = name
-        manager.open(host, name)
+        settings.lastSession = session
+        manager.open(host, session)
         onOpened()
     }
 
@@ -99,10 +116,29 @@ fun HomeScreen(
                     hosts.forEach { h -> DropdownMenuItem(text = { Text(h) }, onClick = { host = h; hostMenu = false }) }
                 }
             }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Sessions on $host", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { refresh++ }, enabled = listing != null) { Text("Refresh") }
+            }
+            when (val l = listing) {
+                null -> Text("Loading…", style = MaterialTheme.typography.bodySmall)
+                else -> l.fold(
+                    onSuccess = { names ->
+                        if (names.isEmpty()) {
+                            Text("No tmux sessions running. Type a name below to start one.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                names.forEach { n -> AssistChip(onClick = { open(n) }, label = { Text(n) }, modifier = Modifier.testTag("session-$n")) }
+                            }
+                        }
+                    },
+                    onFailure = { Text("Could not list sessions: ${it.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) },
+                )
+            }
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.trim() },
-                label = { Text("Session (created if it does not exist)") },
+                label = { Text("New or existing session") },
                 isError = problem != null,
                 supportingText = problem?.let { { Text(it) } },
                 singleLine = true,
@@ -110,7 +146,7 @@ fun HomeScreen(
                 keyboardActions = KeyboardActions(onGo = { open() }),
                 modifier = Modifier.fillMaxWidth().testTag("session"),
             )
-            Button(onClick = ::open, enabled = host.isNotEmpty() && name.isNotEmpty() && problem == null, modifier = Modifier.testTag("open")) {
+            Button(onClick = { open() }, enabled = host.isNotEmpty() && name.isNotEmpty() && problem == null, modifier = Modifier.testTag("open")) {
                 Text("Open")
             }
         }

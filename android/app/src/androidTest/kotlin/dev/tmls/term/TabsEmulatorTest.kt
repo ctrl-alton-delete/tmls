@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.tmls.TmlsApp
+import dev.tmls.core.listSessionsArgv
 import dev.tmls.core.run
 import dev.tmls.core.sshArgv
 import dev.tmls.settings.Settings
@@ -49,6 +50,10 @@ class TabsEmulatorTest {
         val tab = onMain { manager.open("testhost", session) }
         waitForScreen(tab, "[$session") // tmux's status line: the session exists and is shown
 
+        // Home's list shows the session
+        assertTrue(run(listSessionsArgv("testhost"), 15_000u).lines().contains(session))
+
+        // composer: pasted and submitted through tmux on the host
         onMain { manager.sendText(tab, "echo composer-\$((6*7))-ok", enter = true) }
         waitForScreen(tab, "composer-42-ok")
 
