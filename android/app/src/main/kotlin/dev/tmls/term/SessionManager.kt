@@ -24,12 +24,22 @@ import java.util.concurrent.Executors
  * One open tab (spec TERM-1): a Termux [TerminalSession] running `ssh -t HOST tmux new -A -s NAME`.
  * Closing the tab ends ssh only; the tmux session lives on on the host.
  */
-class Tab(val id: Long, val host: String, val name: String, session: TerminalSession) {
+class Tab(val id: Long, val host: String, name: String, session: TerminalSession) {
+    /** The tmux session's name; changes when the list renames it. */
+    var name: String by mutableStateOf(name)
+        internal set
     var session: TerminalSession by mutableStateOf(session)
         internal set
     /** Why ssh ended (TERM-3), or null while it runs. */
     var ended: Ended? by mutableStateOf(null)
         internal set
+    /** When the automatic reattach runs (`SystemClock.elapsedRealtime`), or null: none planned. */
+    var retryAt: Long? by mutableStateOf(null)
+        internal set
+    /** Automatic reattaches in a row that did not stay up (TERM-3's backoff step). */
+    internal var attempts = 0
+    /** When the current ssh started (`elapsedRealtime`). */
+    internal var startedAt = 0L
     /** The composer's text for this tab (KB-8). */
     var draft: String by mutableStateOf("")
     /** What the composer's last Send did, for the line under it (KB-8); null: nothing yet. */
@@ -45,8 +55,11 @@ class Tab(val id: Long, val host: String, val name: String, session: TerminalSes
 /** The composer's last Send: [ok] false when it fell back to the terminal or failed. */
 data class SendStatus(val message: String, val ok: Boolean)
 
-/** How a tab's ssh ended, for the bar over the dead screen (TERM-3, SEC-5). */
-data class Ended(val message: String, val hostKeyChanged: Boolean = false)
+/**
+ * How a tab's ssh ended, for the bar over the dead screen (TERM-3, SEC-5). [reconnect]: the
+ * connection was lost, so the tab reattaches by itself with backoff.
+ */
+data class Ended(val message: String, val hostKeyChanged: Boolean = false, val reconnect: Boolean = false)
 
 /**
  * Owns the tabs (spec ARCH-5): lives as long as the process, which [TerminalService] keeps in the
@@ -59,7 +72,14 @@ class SessionManager(
     private val settings: Settings,
     /** Told the number of open tabs after each change: starts and stops [TerminalService]. */
     private val onTabCount: (Int) -> Unit = { TerminalService.update(context, it) },
+    /** Where the open tabs are kept for the next start (NF-5); null: nowhere (tests). */
+    private val store: TabStore? = null,
 ) : TerminalSessionClient {
+    /** Whether the network is up (HOST-8): no automatic reattach without one. */
+    var networkUp: () -> Boolean = { true }
+    /** Told the host of a tab that opened, closed or reattached: its listing changed. */
+    var onHostTouched: (String) -> Unit = {}
+
     val tabs = mutableStateListOf<Tab>()
     var current: Tab? by mutableStateOf(null)
     /** Composer send history, newest first, shared by all tabs (KB-8). */
@@ -73,36 +93,77 @@ class SessionManager(
     /** Size of the last laid-out view, so a new session starts at the size it will be shown at. */
     var lastSize = intArrayOf(80, 24, 12, 24)
 
-    /** Opens session [name] on [host], or shows its tab when one is open already. */
+    /** Opens session [name] on [host], or shows its tab when one is open already (LIST-4). */
     fun open(host: String, name: String): Tab {
         tabs.firstOrNull { it.host == host && it.name == name }?.let { show(it); return it }
         val tab = Tab(nextId++, host, name, newSession(host, name))
+        tab.startedAt = android.os.SystemClock.elapsedRealtime()
         tabs.add(tab)
         show(tab)
         readPrefix(tab)
         onTabCount(tabs.size)
+        onHostTouched(host)
         return tab
     }
 
     fun show(tab: Tab) {
         current = tab
+        save()
+    }
+
+    /**
+     * NF-5: opens the tabs that were open when the process last ended, once per process. Every
+     * one attaches again (creating its session if it is gone, as Open does).
+     */
+    fun restore() {
+        if (restored) return
+        restored = true
+        val saved = store?.load() ?: return
+        if (tabs.isNotEmpty() || saved.tabs.isEmpty()) return
+        Log.i(TAG, "restoring ${saved.tabs.size} tabs (NF-5)")
+        saved.tabs.forEach { (host, name) -> open(host, name) }
+        tabs.getOrNull(saved.current)?.let(::show)
+    }
+
+    private var restored = false
+
+    private fun save() {
+        if (!restored && tabs.isEmpty()) return // nothing opened yet: keep what restore() will read
+        runCatching { store?.save(tabs.map { it.host to it.name }, tabs.indexOf(current).coerceAtLeast(0)) }
+            .onFailure { Log.w(TAG, "saving tabs: ${it.message}") }
     }
 
     /** TERM-3: a new ssh for an ended tab, same session. */
     fun reattach(tab: Tab) {
+        tab.retryAt = null
         tab.session.finishIfRunning()
         tab.ended = null
         tab.session = newSession(tab.host, tab.name)
+        tab.startedAt = android.os.SystemClock.elapsedRealtime()
         if (current == tab) view?.let { attach(it, tab) }
+        onHostTouched(tab.host)
+    }
+
+    /** The list renamed a session: its tab (still attached: tmux keeps the client) follows. */
+    fun renamed(host: String, from: String, to: String) {
+        tabs.firstOrNull { it.host == host && it.name == from }?.let { it.name = to; save() }
+    }
+
+    /** HOST-8: the network is back or changed; every tab that lost its connection reattaches now. */
+    fun reattachDropped() {
+        tabs.filter { it.ended?.reconnect == true }.forEach(::reattach)
     }
 
     /** Detaches: ends ssh, closes the tab; the tmux session lives on (TERM-2). */
     fun close(tab: Tab) {
+        tab.retryAt = null
         tab.session.finishIfRunning()
         val index = tabs.indexOf(tab)
         tabs.remove(tab)
         if (current == tab) current = tabs.getOrNull(index) ?: tabs.lastOrNull()
+        save()
         onTabCount(tabs.size)
+        onHostTouched(tab.host)
     }
 
     fun closeAll() = tabs.toList().forEach(::close)
@@ -197,7 +258,33 @@ class SessionManager(
 
     override fun onSessionFinished(finishedSession: TerminalSession) {
         val tab = tabOf(finishedSession) ?: return
-        tab.ended = describeEnd(finishedSession.exitStatus, finishedSession.emulator?.screen?.transcriptText.orEmpty())
+        val ended = describeEnd(finishedSession.exitStatus, finishedSession.emulator?.screen?.transcriptText.orEmpty())
+        tab.ended = ended
+        onHostTouched(tab.host)
+        if (ended.reconnect) scheduleReattach(tab)
+    }
+
+    /**
+     * TERM-3: reattaches [tab] after 1, 2, 5, 10, then every 30 s, while the network is up; a
+     * connection that stayed up a while starts the steps again. Without a network it waits for
+     * HOST-8's callback ([reattachDropped]).
+     */
+    private fun scheduleReattach(tab: Tab) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - tab.startedAt > STAYED_UP_MS) tab.attempts = 0
+        val delay = backoffMs(tab.attempts)
+        tab.attempts++
+        val at = now + delay
+        tab.retryAt = at
+        main.postDelayed({
+            if (tab !in tabs || tab.ended?.reconnect != true || tab.retryAt != at) return@postDelayed
+            if (!networkUp()) {
+                tab.retryAt = null // HOST-8 reattaches it when a network comes
+                return@postDelayed
+            }
+            Log.i(TAG, "reattaching ${tab.label} (try ${tab.attempts})")
+            reattach(tab)
+        }, delay)
     }
 
     override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
@@ -233,13 +320,22 @@ class SessionManager(
         private const val ENTER_DELAY_MS = 500L
         private const val PREFIX_TRIES = 5
         private const val PREFIX_WAIT_MS = 2_000L
+        /** A connection up this long counts as working: the next loss starts the backoff again. */
+        private const val STAYED_UP_MS = 60_000L
+        private val BACKOFF_S = longArrayOf(1, 2, 5, 10, 30)
+
+        /** TERM-3's steps: 1, 2, 5, 10 s, then 30 s for every further try. */
+        fun backoffMs(attempt: Int): Long = BACKOFF_S[attempt.coerceIn(0, BACKOFF_S.lastIndex)] * 1000
 
         /** What the bar over an ended tab says (TERM-3; SEC-5 for a changed host key). */
         fun describeEnd(exitStatus: Int, transcript: String): Ended = when {
             transcript.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") ->
                 Ended("The host's key changed, so ssh refused to connect. If you expect this (the host was reinstalled), forget the old key and reattach.", hostKeyChanged = true)
             exitStatus == 0 -> Ended("Session ended (detached, or the session was closed).")
-            exitStatus == 255 -> Ended("Connection lost or failed (ssh exit 255).")
+            // ssh could not sign in: trying again changes nothing until the user acts
+            exitStatus == 255 && transcript.contains("Permission denied") ->
+                Ended("ssh could not sign in (Permission denied). Check the host's key in Hosts, then reattach.")
+            exitStatus == 255 -> Ended("Connection lost", reconnect = true)
             else -> Ended("Session ended (exit $exitStatus).")
         }
 

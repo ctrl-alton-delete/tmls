@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AssistChip
@@ -45,7 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.shared.terminal.io.extrakeys.ExtraKeysView
 import com.termux.view.TerminalView
+import dev.tmls.list.Monitor
 import dev.tmls.settings.Settings
+import dev.tmls.ui.hostColor
+import kotlinx.coroutines.delay
 
 /**
  * The terminal (spec TERM-1…TERM-6, KB-1…KB-8): the tab strip, the current tab's screen, the bar
@@ -55,6 +59,7 @@ import dev.tmls.settings.Settings
 fun TerminalScreen(
     manager: SessionManager,
     settings: Settings,
+    monitor: Monitor?,
     onHome: () -> Unit,
     onForgetHostKey: (Tab) -> Unit,
 ) {
@@ -64,7 +69,7 @@ fun TerminalScreen(
     val input = remember { TerminalInput(context, settings, { manager.current }, { composerOpen = !composerOpen }) }
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        TabStrip(manager, onHome = onHome, onCompose = { composerOpen = !composerOpen })
+        TabStrip(manager, monitor, onHome = onHome, onCompose = { composerOpen = !composerOpen })
 
         AndroidView(
             modifier = Modifier.weight(1f).fillMaxWidth().testTag("terminal"),
@@ -88,7 +93,7 @@ fun TerminalScreen(
         )
         DisposableEffect(Unit) { onDispose { manager.view = null } }
 
-        tab?.ended?.let { ended -> EndedBar(ended, onReattach = { manager.reattach(tab) }, onForget = { onForgetHostKey(tab) }, onClose = { manager.close(tab) }) }
+        tab?.ended?.let { ended -> EndedBar(ended, tab.retryAt, networkUp = monitor?.networkUp ?: true, onReattach = { manager.reattach(tab) }, onForget = { onForgetHostKey(tab) }, onClose = { manager.close(tab) }) }
 
         if (composerOpen && tab != null) Composer(manager, tab, settings, onClose = { composerOpen = false })
 
@@ -110,18 +115,24 @@ fun TerminalScreen(
 }
 
 @Composable
-private fun TabStrip(manager: SessionManager, onHome: () -> Unit, onCompose: () -> Unit) {
+private fun TabStrip(manager: SessionManager, monitor: Monitor?, onHome: () -> Unit, onCompose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onHome) { Text("☰") }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             manager.tabs.forEach { t ->
                 var menu by remember { mutableStateOf(false) }
+                // TERM-2: the host's colour and the session's status mark
+                val mark = if (t.ended != null) "⊘" else monitor?.session(t.host, t.name)?.mark ?: "·"
                 FilterChip(
                     selected = t == manager.current,
                     onClick = { if (t == manager.current) menu = true else manager.show(t) },
-                    label = {
-                        Text((if (t.ended != null) "⊘ " else "") + t.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(140.dp))
+                    leadingIcon = {
+                        Surface(color = hostColor(monitor?.color(t.host)), shape = androidx.compose.foundation.shape.CircleShape, modifier = Modifier.size(8.dp)) {}
                     },
+                    label = {
+                        Text("$mark ${t.label}", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(140.dp))
+                    },
+                    modifier = Modifier.testTag("tab-${t.host}-${t.name}"),
                 )
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Reattach") }, onClick = { menu = false; manager.reattach(t) })
@@ -134,10 +145,24 @@ private fun TabStrip(manager: SessionManager, onHome: () -> Unit, onCompose: () 
 }
 
 @Composable
-private fun EndedBar(ended: Ended, onReattach: () -> Unit, onForget: () -> Unit, onClose: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+private fun EndedBar(ended: Ended, retryAt: Long?, networkUp: Boolean, onReattach: () -> Unit, onForget: () -> Unit, onClose: () -> Unit) {
+    // TERM-3: "connection lost — reconnecting in Ns", counting down
+    var now by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(retryAt) {
+        while (retryAt != null) {
+            now = android.os.SystemClock.elapsedRealtime()
+            delay(250)
+        }
+    }
+    val message = when {
+        !ended.reconnect -> ended.message
+        !networkUp -> "${ended.message} — no network; reconnecting when it is back"
+        retryAt != null -> "${ended.message} — reconnecting in ${((retryAt - now + 999) / 1000).coerceAtLeast(0)} s"
+        else -> "${ended.message} — reconnecting…"
+    }
+    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().testTag("ended")) {
         Column(Modifier.padding(8.dp)) {
-            Text(ended.message, color = MaterialTheme.colorScheme.onErrorContainer)
+            Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (ended.hostKeyChanged) TextButton(onClick = onForget) { Text("Forget old key") }
                 TextButton(onClick = onReattach, modifier = Modifier.testTag("reattach")) { Text("Reattach") }

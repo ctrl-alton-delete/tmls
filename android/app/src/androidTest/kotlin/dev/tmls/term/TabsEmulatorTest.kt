@@ -9,6 +9,7 @@ import dev.tmls.TmlsApp
 import dev.tmls.core.listSessionsArgv
 import dev.tmls.core.run
 import dev.tmls.core.sshArgv
+import dev.tmls.core.sshBase
 import dev.tmls.settings.Settings
 import dev.tmls.ssh.HostEntry
 import org.junit.Assert.assertNotNull
@@ -72,6 +73,29 @@ class TabsEmulatorTest {
         onMain { manager.reattach(again) }
         assertNull(again.ended)
         waitForScreen(again, "[$session")
+
+        onMain { manager.closeAll() }
+        runCatching { run(sshArgv("testhost", "tmux kill-session -t =$session"), 15_000u) }
+    }
+
+    /**
+     * TERM-3: a tab whose connection is lost (the shared ssh connection closed under it)
+     * reattaches by itself after the first backoff step, to the same session.
+     */
+    @Test
+    fun lostConnectionReattachesByItself() {
+        val tab = onMain { manager.open("testhost", session) }
+        waitForScreen(tab, "[$session")
+        val before = onMain { tab.session }
+
+        // closes the ControlMaster connection every ssh to the host shares (HOST-6)
+        runCatching { run(sshBase("testhost", listOf("-O", "exit")), 10_000u) }
+        waitFor("connection-lost bar", 15_000) { tab.ended != null || tab.session !== before }
+        val ended = tab.ended
+        if (ended != null) assertTrue("ended: $ended", ended.reconnect)
+
+        waitFor("automatic reattach", 20_000) { tab.session !== before && tab.ended == null }
+        waitForScreen(tab, "[$session")
 
         onMain { manager.closeAll() }
         runCatching { run(sshArgv("testhost", "tmux kill-session -t =$session"), 15_000u) }

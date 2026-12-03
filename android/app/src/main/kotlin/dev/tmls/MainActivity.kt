@@ -34,15 +34,17 @@ import dev.tmls.core.version
 import dev.tmls.spike.SpikeChecks
 import dev.tmls.spike.SpikeScreen
 import dev.tmls.term.TerminalScreen
-import dev.tmls.ui.HomeScreen
 import dev.tmls.ui.HostsScreen
 import dev.tmls.ui.KeysScreen
+import dev.tmls.ui.OpenByNameScreen
+import dev.tmls.ui.PhoneSetupScreen
+import dev.tmls.ui.SessionListScreen
 import dev.tmls.ui.SettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 
-/** M2: home (open tabs + temporary picker), the terminal, hosts, keys, settings, diagnostics. */
+/** The session list (home), the terminal, open by name, hosts, the phone's setup, keys, settings, diagnostics. */
 class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -54,16 +56,24 @@ class MainActivity : ComponentActivity() {
         val status = describe(core).joinToString(" · ") + (app.tools.missing().takeIf { it.isNotEmpty() }?.let { " · missing: ${it.joinToString()}" } ?: "")
         // the tabs' foreground-service notification (ARCH-5) needs this on Android 13+
         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // NF-5: the tabs open when the process was last killed come back
+        app.sessions.restore()
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 var crash by rememberSaveable { mutableStateOf(CrashLog.pending(this)) }
                 crash?.let { report -> CrashDialog(report, onDismiss = { CrashLog.dismiss(this); crash = null }) }
                 var screen by rememberSaveable { mutableStateOf(if (app.sessions.current != null) Screen.Terminal else Screen.Home) }
-                BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
+                val monitor = app.monitor
+                fun go(to: Screen) {
+                    // the host editor and the phone setup change the hosts the list shows
+                    if (screen == Screen.Hosts || screen == Screen.Settings) monitor?.reload()
+                    screen = to
+                }
+                BackHandler(enabled = screen != Screen.Home) { go(Screen.Home) }
                 if (screen == Screen.Terminal) {
                     TerminalScreen(
-                        app.sessions, app.settings,
+                        app.sessions, app.settings, monitor,
                         onHome = { screen = Screen.Home },
                         onForgetHostKey = { tab ->
                             @Suppress("OPT_IN_USAGE")
@@ -77,18 +87,39 @@ class MainActivity : ComponentActivity() {
                     Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
                         val inner = Modifier.padding(padding).padding(16.dp)
                         when (screen) {
-                            Screen.Home -> HomeScreen(
-                                status, app.hosts.hosts(), app.sessions, app.settings,
-                                onOpened = { screen = Screen.Terminal },
-                                onHosts = { screen = Screen.Hosts },
-                                onKeys = { screen = Screen.Keys },
-                                onSettings = { screen = Screen.Settings },
-                                onDiagnostics = { screen = Screen.Diagnostics },
+                            Screen.Home -> if (monitor != null) {
+                                SessionListScreen(
+                                    monitor, app.phone, app.sessions, status,
+                                    onOpened = { go(Screen.Terminal) },
+                                    onOpenByName = { go(Screen.Open) },
+                                    onPhoneSetup = { go(Screen.Phone) },
+                                    onHosts = { go(Screen.Hosts) },
+                                    onKeys = { go(Screen.Keys) },
+                                    onSettings = { go(Screen.Settings) },
+                                    onDiagnostics = { go(Screen.Diagnostics) },
+                                    modifier = inner,
+                                )
+                            } else {
+                                // without the Rust core there is no list; say why and keep the rest usable
+                                androidx.compose.foundation.layout.Column(inner) {
+                                    Text(status, color = MaterialTheme.colorScheme.error)
+                                    TextButton(onClick = { go(Screen.Open) }) { Text("Open by name") }
+                                    TextButton(onClick = { go(Screen.Diagnostics) }) { Text("Diagnostics") }
+                                }
+                            }
+                            Screen.Open -> OpenByNameScreen(
+                                app.hosts.hosts(), app.sessions, app.settings,
+                                onOpened = { go(Screen.Terminal) },
+                                onHosts = { go(Screen.Hosts) },
+                                onBack = { go(Screen.Home) },
                                 modifier = inner,
                             )
-                            Screen.Hosts -> HostsScreen(app.hosts, app.keys.list(), onBack = { screen = Screen.Home }, modifier = inner)
-                            Screen.Keys -> KeysScreen(app.keys, onBack = { screen = Screen.Home }, modifier = inner)
-                            Screen.Settings -> SettingsScreen(app.settings, app.hosts, onBack = { screen = Screen.Home }, modifier = inner)
+                            Screen.Phone -> if (monitor != null) {
+                                PhoneSetupScreen(app.phone, app.hosts, app.keys.list(), monitor, onBack = { go(Screen.Home) }, modifier = inner)
+                            }
+                            Screen.Hosts -> HostsScreen(app.hosts, app.keys.list(), onBack = { go(Screen.Home) }, modifier = inner)
+                            Screen.Keys -> KeysScreen(app.keys, onBack = { go(Screen.Home) }, modifier = inner)
+                            Screen.Settings -> SettingsScreen(app.settings, app.hosts, onBack = { go(Screen.Home) }, modifier = inner)
                             Screen.Diagnostics -> SpikeScreen(SpikeChecks(app.tools), status, inner)
                             Screen.Terminal -> {}
                         }
@@ -98,7 +129,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    enum class Screen { Home, Terminal, Hosts, Keys, Settings, Diagnostics }
+    override fun onStart() {
+        super.onStart()
+        // LIST-1: the list is polled while the app is in front (M4 adds the background)
+        (application as TmlsApp).monitor?.setForeground(true)
+    }
+
+    override fun onStop() {
+        (application as TmlsApp).monitor?.setForeground(false)
+        super.onStop()
+    }
+
+    enum class Screen { Home, Terminal, Open, Phone, Hosts, Keys, Settings, Diagnostics }
 }
 
 /** The last crash's report (CrashLog), so it can be copied and sent without adb. */

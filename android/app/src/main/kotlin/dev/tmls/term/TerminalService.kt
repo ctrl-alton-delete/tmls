@@ -39,7 +39,7 @@ class TerminalService : Service() {
         }
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(count), type)
-        // after a process death the tabs are gone; nothing to restart (NF-5 restores them in M3)
+        // after a process death the next launch reopens the saved tabs (NF-5, SessionManager.restore)
         return START_NOT_STICKY
     }
 

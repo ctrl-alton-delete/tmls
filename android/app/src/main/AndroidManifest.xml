@@ -3,6 +3,8 @@
 
     <!-- outbound ssh only (spec SEC-1: the app never listens) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- network changes refresh the list and reattach dropped tabs (spec HOST-8) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- tabs survive in the background (spec ARCH-5) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
