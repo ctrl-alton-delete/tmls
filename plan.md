@@ -144,7 +144,7 @@ The first build Alton can use daily: one tab per host session, good keys. No Rus
       setting, KB-5 hardware keys, `PREFIX` and `KEYBOARD` keys.
 - [x] **Composer (KB-8)**: bottom sheet with a normal `TextField`; Send = bracketed paste.
       In M2 it sends via the PTY (`ESC[200~ … ESC[201~` then `\r`); M3 moves it to
-      `tmux::send_text_argv`.
+      `tmux::send_text_argv`. (Done in M2: `send_text` in `core-ffi`; the PTY is the fallback.)
 - [x] TERM-1, TERM-3 (manual reattach only), TERM-4, TERM-5, TERM-6.
 - [x] Host editor + key generation (HOST-2, HOST-3, HOST-4, SEC-5).
 - Status (2026-11-25): all items built (db2d140, 55be656); CI emulator test opens a tab against
@@ -152,10 +152,26 @@ The first build Alton can use daily: one tab per host session, good keys. No Rus
   a started `specialUse` foreground service holding a process-wide `SessionManager` (not bound);
   the composer opens from a ✎ in the tab strip (or a `COMPOSE` key); attach argv comes from
   `core-ffi` (`open_argv`, create-or-attach) rather than Kotlin; KEYBOARD key toggles the IME
-  (no double-tap on the row); sticky-modifier double-tap lock is a vendored patch. Open: the
-  IME checklist on the Fairphone and the day of use.
-- **Exit:** IME checklist (§5.3) passes on Gboard; Alton uses it for a day instead of z2term's
-  ssh for remote tmux.
+  (no double-tap on the row); sticky-modifier double-tap lock is a vendored patch.
+- Phone results (Fairphone, Gboard, 2026-12-02, APK 469419d): the M2 checklist passes on both
+  hosts, alton-desktop over Tailscale and the phone itself (127.0.0.1:2222, z2term's dropbear,
+  user root): tabs, rotation and background, detach/reattach, the IME checklist, extra keys,
+  PREFIX, the composer. Found and fixed on the way:
+  - Crash on Open (56f1afe): `TerminalView.setTypeface` before `setTextSize`. CI now taps Open
+    in the real activity (`AppFlowTest`); a crash shows its stack trace on the next launch.
+  - The PREFIX lookup's `start-server` raced the tab's `new-session` on a host with no server
+    (d252bbb).
+  - Composer Send (dc44e13, 469419d): Send ⏎ goes through `tmux::send_text_argv` already
+    (planned for M3), so Enter comes 0.2 s after the paste on the host. "Send doesn't submit"
+    was the remembered ⏎ toggle left off; the composer now has Send ⏎ and Paste only buttons
+    and a line saying what the last send did. CI checks it against `paste-stub`, a stand-in
+    for Claude Code's input bar.
+  - Added ahead of M3: Home lists the host's tmux sessions (tap to open), a stopgap for LIST-1.
+  - Host editor (78bdaf0): a key picker instead of free text (pasted key text refused),
+    HostName `localhost` refused (use 127.0.0.1, HOST-7), `WarnWeakCrypto no-pq-kex` in the
+    defaults, ssh errors shown last line first.
+- **Exit:** IME checklist (§5.3) passes on Gboard ✅ (2026-12-02); Alton uses it for a day
+  instead of z2term's ssh for remote tmux (open).
 
 ### M3 — Rust core over FFI: session list and tabs (5–8 days)
 
