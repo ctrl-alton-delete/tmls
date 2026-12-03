@@ -73,10 +73,10 @@ class Monitor(context: Context, configDir: File, private val phone: PhoneHost) {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     // a VPN (Tailscale) coming up changes the default network's capabilities
                     val vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                    if (vpn != lastVpn) {
-                        lastVpn = vpn
-                        main.post { networkChanged(if (vpn) "VPN up" else "VPN down") }
-                    }
+                    val before = lastVpn
+                    lastVpn = vpn
+                    // the first reading is the state at start, not a change
+                    if (before != null && vpn != before) main.post { networkChanged(if (vpn) "VPN up" else "VPN down") }
                 }
 
                 private var lastVpn: Boolean? = null

@@ -176,22 +176,51 @@ The first build Alton can use daily: one tab per host session, good keys. No Rus
 
 ### M3 — Rust core over FFI: session list and tabs (5–8 days)
 
-- [ ] `core-ffi` API (UniFFI):
-  - `Core::new(paths, settings)`: sets `PATH`/`HOME`, loads `Config`, starts ControlMaster use.
-  - `Core::start_polling(listener)`: wraps `Poller`; `listener.on_snapshot(HostSnapshot)`.
-  - `refresh_now()`, `refresh_host(host)`, `set_period(fg|bg|off)`.
-  - argv builders: `attach_argv`, `new_session_argv`, `rename_argv`, `kill_argv`,
-    `send_text_argv`, `capture_argv`, `send_keys_argv` (returned to Kotlin as `List<String>`).
-  - `run(argv, timeout)` for one-shot commands (wraps `tmux::run`).
-  - records mirroring `HostSnapshot`, `SessionInfo`, `SessionKey`, `Status`, `Tool`.
-- [ ] `SessionListScreen` (LIST-1…LIST-5): host headers, rows with marks, long-press menu,
-      pull-to-refresh, offline/auth states.
-- [ ] Tabs from the list (TERM-2); tab strip with status marks; restore open tabs on restart (NF-5).
-- [ ] Automatic reattach with backoff + network callbacks (TERM-3, HOST-8).
-- [ ] Pins (shared slug format) and `top` ordering (LIST-3).
-- [ ] Phone as a host (HOST-7): `core-ffi` writes `name` = `tmls-app` before `Config::load`;
-      `phone_host` / label in `android.json`; host editor validation; setup screen for
-      z2term/Termux sshd on localhost.
+- [x] `core-ffi` API (UniFFI): a `Core` object (`crates/core-ffi/src/list.rs`):
+  - `Core(configDir)`: writes `name` = `tmls-app`, loads `Config` without the local machine.
+    `PATH`/`HOME` and ControlMaster stay the M1 free functions (`set_env`, `use_control_master`).
+  - `start_polling(listener, period, timeout)` / `stop_polling` over `Poller`; the listener gets
+    the whole `SessionList` already in LIST-3 order (Rust-tested), not raw snapshots.
+  - `refresh_now()`, `refresh_host(host)`, `set_period(ms)`, `reload()` (hosts changed).
+  - `set_pinned` in the shared `pins` file (desktop slugs), `top()`, `set_first_host` (phone).
+  - argv builders: `attach_argv`, `open_argv`, `new_session_argv` (shell only), `rename_argv`,
+    `kill_argv`, `capture_argv`, `send_keys_argv`, `attach_text`; `run`, `send_text`.
+  - records `SessionList`, `HostListing`, `Session`, `SessionStatus` (agent as its herdr id).
+- [x] `SessionListScreen` (LIST-1…LIST-5): host headers (colour, `· listing…`, `· offline`,
+      `· offline (auth)` with the reason), rows with mark, agent, `tab`/`attached`, age, `★`,
+      the waiting agent's reason under it; long-press Open/Pin/Rename/Kill/Copy attach command;
+      pull to refresh. Polled every 5 s while the app is in front, not at all behind it (M4).
+      Approve… and Send message… in the menu wait for M5. M2's picker stays as "Open by name".
+- [x] Tabs from the list (TERM-2); tab chips show the host colour and status mark; open tabs
+      saved to `files/tabs.txt` and reopened at the next launch after the process died (NF-5).
+- [x] Automatic reattach (TERM-3, HOST-8): ssh exit 255 (not a refused sign-in or a changed
+      host key) reattaches after 1, 2, 5, 10, then every 30 s, counting down in the bar; with
+      no network it waits; a network coming back or changing (VPN up/down) refreshes every host
+      and reattaches at once (`ConnectivityManager` default-network callback).
+- [x] Pins (shared slug format) and `top` ordering (LIST-3).
+- [x] Phone as a host (HOST-7): `name` = `tmls-app` written by `core-ffi`; `phone_host` /
+      `label` in `android.json`; listed first as "this phone"; setup screen (z2term 2222 / Termux
+      8022, key to authorise, saves the 127.0.0.1 entry); host editor rejects localhost (M2).
+- Status (2026-12-03, d390139 + 2f82ed1, CI run 47182800986 green): emulator tests cover the
+  list showing a test-host session, Pin from the long-press menu (pins file), tap → tab in the
+  strip, and a tab whose shared connection is closed (`ssh -O exit`) reattaching by itself.
+  Not done: the windows count in rows (not in `SessionInfo`); a "Sign in" tab for an
+  `offline (auth)` host (use Open by name); `Seen`/unseen `◆` (M4, AG-4).
+- **Needs a phone test (Fairphone):**
+  1. S1: cold start shows every session on alton-desktop, alton-cachyos and the phone within
+     2–4 s, `?` on waiting Claude sessions with the reason under the row.
+  2. Tap a row → tab; tap it again from the list → same tab. Tab chip shows colour and mark.
+  3. Long-press: Pin (`★`, and desktop tmls shows it pinned for sessions on other hosts; see
+     NF-7's caveat for the desktop's own sessions), Rename (the open tab follows), Kill…,
+     Copy attach command.
+  4. S5: with a tab open, airplane mode 30 s → bar says "Connection lost — no network…" (ssh may
+     need its keepalive timeout to notice) → airplane off → tab reattaches by itself. Also
+     Wi-Fi ↔ mobile, and Tailscale off/on.
+  5. NF-5: two tabs open, force-stop the app (Settings › Apps) → reopen → both tabs back.
+  6. HOST-7: "This phone…" / "Setup help": enter the alias the phone host already has (saving
+     the same alias updates it rather than adding a second) → listed first as this phone; with
+     z2term's sshd stopped it shows offline with the setup help.
+  7. An offline host (e.g. cachyos off) shows `· offline` and does not slow the others.
 - **Exit:** scenario S1 and S5 work; three hosts (desktop, cachyos, phone) in one list.
 
 ### M4 — Agent status, notifications, background service (5–7 days)
