@@ -13,10 +13,6 @@ class Settings(context: Context) {
         set(value) = prefs.edit { putBoolean("text_input_mode", value) }
 
     /** KB-8: the composer's Send presses Enter after the paste. */
-    var sendPressesEnter: Boolean
-        get() = prefs.getBoolean("send_enter", true)
-        set(value) = prefs.edit { putBoolean("send_enter", value) }
-
     /** TERM-4: terminal text size in pixels; 0 = the default for the screen density. */
     var textSizePx: Int
         get() = prefs.getInt("text_size_px", 0)

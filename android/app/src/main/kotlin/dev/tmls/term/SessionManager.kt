@@ -32,12 +32,18 @@ class Tab(val id: Long, val host: String, val name: String, session: TerminalSes
         internal set
     /** The composer's text for this tab (KB-8). */
     var draft: String by mutableStateOf("")
+    /** What the composer's last Send did, for the line under it (KB-8); null: nothing yet. */
+    var sendStatus: SendStatus? by mutableStateOf(null)
+        internal set
     /** The host's tmux prefix as bytes to send (KB-1 PREFIX); C-b until the host says otherwise. */
     @Volatile var prefix: String = "\u0002"
         internal set
 
     val label: String get() = "$host: $name"
 }
+
+/** The composer's last Send: [ok] false when it fell back to the terminal or failed. */
+data class SendStatus(val message: String, val ok: Boolean)
 
 /** How a tab's ssh ended, for the bar over the dead screen (TERM-3, SEC-5). */
 data class Ended(val message: String, val hostKeyChanged: Boolean = false)
@@ -116,14 +122,24 @@ class SessionManager(
     fun sendText(tab: Tab, text: String, enter: Boolean) {
         if (tab.ended != null) return
         if (enter) {
+            tab.sendStatus = SendStatus("Sending…", ok = true)
             background.execute {
-                runCatching { dev.tmls.core.sendText(tab.host, tab.name, text) }.onFailure {
-                    Log.i(TAG, "send through tmux on ${tab.host}: ${it.message}; through the terminal instead")
-                    main.post { pasteInTerminal(tab, text, enter = true) }
+                val result = runCatching { dev.tmls.core.sendText(tab.host, tab.name, text) }
+                main.post {
+                    result.fold(
+                        onSuccess = { tab.sendStatus = SendStatus("Sent and submitted through tmux on ${tab.host}.", ok = true) },
+                        onFailure = {
+                            Log.i(TAG, "send through tmux on ${tab.host}: ${it.message}; through the terminal instead")
+                            pasteInTerminal(tab, text, enter = true)
+                            val why = dev.tmls.ssh.SshErrors.readable(it.message).headline
+                            tab.sendStatus = SendStatus("tmux send failed ($why); pasted through the terminal, then Enter.", ok = false)
+                        },
+                    )
                 }
             }
         } else {
             pasteInTerminal(tab, text, enter = false)
+            tab.sendStatus = SendStatus("Pasted, not submitted (Paste only).", ok = true)
         }
         if (text.isNotBlank()) {
             history.remove(text)
@@ -132,7 +148,8 @@ class SessionManager(
         }
     }
 
-    private fun pasteInTerminal(tab: Tab, text: String, enter: Boolean) {
+    /** Internal for tests: the fallback path. */
+    internal fun pasteInTerminal(tab: Tab, text: String, enter: Boolean) {
         if (tab.ended != null) return
         val clean = text.replace(Regex("[\u001b\u0080-\u009f]"), "").replace(Regex("\r?\n"), "\r")
         tab.session.write("\u001b[200~$clean\u001b[201~")

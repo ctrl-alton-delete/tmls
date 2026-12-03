@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""A stand-in for Claude Code's input bar, for the emulator tests (plan M2, KB-8).
+
+It turns on bracketed paste (as Claude Code does) and reads raw keys. Text, pasted or typed,
+goes into its input; Enter submits it, printing SUBMITTED[text] (newlines shown as \\n). Like
+an app that debounces pastes, it takes an Enter inside a paste, or within 100 ms of a paste's
+end, as a newline rather than a submit. Ctrl-C exits.
+"""
+import os
+import time
+import tty
+
+PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+DEBOUNCE = 0.1
+
+tty.setraw(0)
+os.write(1, b"\x1b[?2004hSTUB-READY\r\n")
+pending, text, in_paste, paste_ended = b"", b"", False, 0.0
+try:
+    while True:
+        chunk = os.read(0, 4096)
+        if not chunk:
+            break
+        pending += chunk
+        while pending:
+            if pending.startswith(PASTE_START):
+                in_paste, pending = True, pending[len(PASTE_START):]
+            elif pending.startswith(PASTE_END):
+                in_paste, paste_ended, pending = False, time.monotonic(), pending[len(PASTE_END):]
+            elif PASTE_START.startswith(pending) or PASTE_END.startswith(pending):
+                break  # the rest of a marker is still on its way
+            else:
+                ch, pending = pending[:1], pending[1:]
+                if ch == b"\x03":
+                    raise SystemExit
+                if ch == b"\r" and not in_paste and time.monotonic() - paste_ended >= DEBOUNCE:
+                    os.write(1, b"\r\nSUBMITTED[" + text + b"]\r\n")
+                    text = b""
+                elif ch in (b"\r", b"\n"):
+                    text += b"\\n"
+                else:
+                    text += ch
+finally:
+    os.write(1, b"\x1b[?2004l\r\nSTUB-EXIT\r\n")

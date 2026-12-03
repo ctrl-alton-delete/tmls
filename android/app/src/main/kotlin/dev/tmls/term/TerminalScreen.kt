@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -151,7 +152,6 @@ private fun EndedBar(ended: Ended, onReattach: () -> Unit, onForget: () -> Unit,
 private fun Composer(manager: SessionManager, tab: Tab, settings: Settings, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
     var historyOpen by remember { mutableStateOf(false) }
-    var enter by remember { mutableStateOf(settings.sendPressesEnter) }
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             OutlinedTextField(
@@ -161,16 +161,24 @@ private fun Composer(manager: SessionManager, tab: Tab, settings: Settings, onCl
                 placeholder = { Text("Message to ${tab.name}") },
                 maxLines = 6,
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // two buttons, not a remembered toggle: a toggle left off made Send look broken
                 TextButton(
                     onClick = {
-                        manager.sendText(tab, tab.draft, enter)
+                        manager.sendText(tab, tab.draft, enter = true)
                         tab.draft = ""
                     },
                     enabled = tab.draft.isNotEmpty() && tab.ended == null,
                     modifier = Modifier.testTag("send"),
-                ) { Text(if (enter) "Send ⏎" else "Send") }
-                FilterChip(selected = enter, onClick = { enter = !enter; settings.sendPressesEnter = enter }, label = { Text("⏎") })
+                ) { Text("Send ⏎") }
+                TextButton(
+                    onClick = {
+                        manager.sendText(tab, tab.draft, enter = false)
+                        tab.draft = ""
+                    },
+                    enabled = tab.draft.isNotEmpty() && tab.ended == null,
+                    modifier = Modifier.testTag("paste"),
+                ) { Text("Paste only") }
                 Column {
                     TextButton(onClick = { historyOpen = true }, enabled = manager.history.isNotEmpty()) { Text("History") }
                     DropdownMenu(expanded = historyOpen, onDismissRequest = { historyOpen = false }) {
@@ -183,6 +191,14 @@ private fun Composer(manager: SessionManager, tab: Tab, settings: Settings, onCl
                     }
                 }
                 AssistChip(onClick = onClose, label = { Text("Close") })
+            }
+            tab.sendStatus?.let {
+                Text(
+                    it.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (it.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("send-status"),
+                )
             }
         }
     }

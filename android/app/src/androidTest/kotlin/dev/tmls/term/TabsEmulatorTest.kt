@@ -77,6 +77,36 @@ class TabsEmulatorTest {
         runCatching { run(sshArgv("testhost", "tmux kill-session -t =$session"), 15_000u) }
     }
 
+    /**
+     * KB-8 against a stand-in for Claude Code's input bar (`paste-stub` on the test host:
+     * bracketed paste, and an Enter within 100 ms of a paste's end is a newline, not a submit).
+     */
+    @Test
+    fun composerSubmitsToAPasteAwareProgram() {
+        val tab = onMain { manager.open("testhost", session) }
+        waitForScreen(tab, "[$session")
+        onMain { tab.session.write("clear; paste-stub\r") }
+        waitForScreen(tab, "STUB-READY")
+
+        // Send ⏎: through tmux on the host
+        onMain { manager.sendText(tab, "first line\nsecond", enter = true) }
+        waitForScreen(tab, "SUBMITTED[first line\\nsecond]")
+        waitFor("send status") { tab.sendStatus?.message?.startsWith("Sent and submitted") == true }
+
+        // Paste only: no submit; the next Send submits both
+        onMain { manager.sendText(tab, "pasted ", enter = false) }
+        onMain { manager.sendText(tab, "then sent", enter = true) }
+        waitForScreen(tab, "SUBMITTED[pasted then sent]")
+
+        // the fallback (tmux send failed): through the terminal, Enter after the paste
+        onMain { manager.pasteInTerminal(tab, "fallback", enter = true) }
+        waitForScreen(tab, "SUBMITTED[fallback]")
+
+        onMain { tab.session.write("\u0003") }
+        onMain { manager.closeAll() }
+        runCatching { run(sshArgv("testhost", "tmux kill-session -t =$session"), 15_000u) }
+    }
+
     @Test
     fun defaultExtraKeysParse() {
         val info = TerminalInput.parseLayout(Settings.DEFAULT_EXTRA_KEYS)
