@@ -1,10 +1,15 @@
 //! tmls for Android: the Kotlin-facing API over `client-core` (spec ARCH-2).
 //!
-//! M0 has only enough to prove the chain Gradle → cargo-ndk → UniFFI → Kotlin works on a
-//! device. The real API (plan M3: `Core`, polling, argv builders) grows here; `client-core`
-//! itself stays Android-free.
+//! Free functions for one-shot commands and argv builders; [`list::Core`] for the session
+//! list (plan M3). `client-core` itself stays Android-free.
 
 uniffi::setup_scaffolding!();
+
+pub mod list;
+
+fn key(host: String, name: String) -> client_core::SessionKey {
+    client_core::SessionKey { host, name }
+}
 
 /// What the app shows as the core's version: `core X.Y.Z`.
 #[uniffi::export]
@@ -92,7 +97,7 @@ pub fn ssh_base(host: String, flags: Vec<String>) -> Vec<String> {
 /// The argv for a terminal attached to session `name` on `host` (`ssh -t HOST tmux attach`).
 #[uniffi::export]
 pub fn attach_argv(host: String, name: String) -> Vec<String> {
-    client_core::tmux::attach_argv(&client_core::SessionKey { host, name }, LOCAL_NAME)
+    client_core::tmux::attach_argv(&key(host, name), LOCAL_NAME)
 }
 
 /// The argv for a terminal on session `name` on `host` that creates the session when there is
@@ -127,8 +132,7 @@ pub fn prefix_argv(host: String) -> Vec<String> {
 /// Code then takes it for part of the paste and does not submit.
 #[uniffi::export]
 pub fn send_text(host: String, name: String, text: String) -> Result<(), CoreError> {
-    let key = client_core::listing::SessionKey { host, name };
-    let argv = client_core::tmux::send_text_argv(&key, None, &client_core::tmux::buffer_name(), LOCAL_NAME);
+    let argv = client_core::tmux::send_text_argv(&key(host, name), None, &client_core::tmux::buffer_name(), LOCAL_NAME);
     client_core::tmux::run_with_stdin(&argv, text.as_bytes(), std::time::Duration::from_secs(20))
         .map(|_| ())
         .map_err(|e| CoreError::Failed { reason: format!("{e:#}") })
@@ -139,6 +143,44 @@ pub fn send_text(host: String, name: String, text: String) -> Result<(), CoreErr
 #[uniffi::export]
 pub fn list_sessions_argv(host: String) -> Vec<String> {
     ssh_argv(host, LIST_SESSIONS.to_string())
+}
+
+/// Renames session `name` on `host` (check `new_name` with [`session_name_problem`] first).
+#[uniffi::export]
+pub fn rename_argv(host: String, name: String, new_name: String) -> Vec<String> {
+    client_core::tmux::rename_argv(&key(host, name), &new_name, LOCAL_NAME)
+}
+
+/// Ends session `name` on `host` and everything running in it.
+#[uniffi::export]
+pub fn kill_argv(host: String, name: String) -> Vec<String> {
+    client_core::tmux::kill_argv(&key(host, name), LOCAL_NAME)
+}
+
+/// Prints what the session's pane (`pane`, else its current one) shows now.
+#[uniffi::export]
+pub fn capture_argv(host: String, name: String, pane: Option<String>) -> Vec<String> {
+    client_core::tmux::capture_argv(&key(host, name), pane.as_deref(), LOCAL_NAME)
+}
+
+/// Presses `keys` (a tmux key name: `1`, `Escape`, `Enter`) in the session's pane.
+#[uniffi::export]
+pub fn send_keys_argv(host: String, name: String, pane: Option<String>, keys: String) -> Vec<String> {
+    client_core::tmux::send_keys_argv(&key(host, name), pane.as_deref(), &keys, LOCAL_NAME)
+}
+
+/// Creates session `name` on `host`, detached, with a shell in `folder` (empty: `~`). Fails
+/// (exit 3, saying why) when the folder is missing or the session exists.
+#[uniffi::export]
+pub fn new_session_argv(host: String, folder: String, name: String) -> Vec<String> {
+    let req = client_core::NewSession { host, folder, name, start: client_core::Start::Shell, size: None };
+    client_core::tmux::new_session_argv(&req, LOCAL_NAME)
+}
+
+/// The attach command as typed in a shell: the list's "Copy attach command" (LIST-4).
+#[uniffi::export]
+pub fn attach_text(host: String, name: String) -> String {
+    client_core::tmux::attach_text(&key(host, name), LOCAL_NAME)
 }
 
 const LIST_SESSIONS: &str = "tmux list-sessions -F '#{session_name}' 2>/dev/null; true";
@@ -166,6 +208,14 @@ mod tests {
         let argv = list_sessions_argv("desk".into());
         assert_eq!(argv.last().map(String::as_str), Some(LIST_SESSIONS));
         assert!(argv.contains(&"desk".to_string()));
+    }
+
+    #[test]
+    fn session_argv_builders_go_through_ssh() {
+        assert_eq!(kill_argv("desk".into(), "w".into()).last().unwrap(), "tmux kill-session -t '=w'");
+        assert_eq!(rename_argv("desk".into(), "w".into(), "v".into()).last().unwrap(), "tmux rename-session -t '=w' -- 'v'");
+        assert!(capture_argv("desk".into(), "w".into(), None).last().unwrap().starts_with("tmux capture-pane"));
+        assert_eq!(attach_text("desk".into(), "w".into()), "ssh -t desk 'tmux -u attach -t =w'");
     }
 
     #[test]
