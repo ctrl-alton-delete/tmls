@@ -171,7 +171,8 @@ The first build Alton can use daily: one tab per host session, good keys. No Rus
     HostName `localhost` refused (use 127.0.0.1, HOST-7), `WarnWeakCrypto no-pq-kex` in the
     defaults, ssh errors shown last line first.
 - **Exit:** IME checklist (§5.3) passes on Gboard ✅ (2026-12-02); Alton uses it for a day
-  instead of z2term's ssh for remote tmux (open).
+  instead of z2term's ssh for remote tmux ✅ (2026-12-03: "working really well in real use").
+  **M2 done.**
 
 ### M3 — Rust core over FFI: session list and tabs (5–8 days)
 
