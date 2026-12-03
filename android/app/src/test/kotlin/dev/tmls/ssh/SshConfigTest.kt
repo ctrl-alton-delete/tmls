@@ -68,4 +68,18 @@ class SshConfigTest {
         assertTrue(HostEntry("ok", port = 70000).problems().containsKey("port"))
         assertFalse(desktop.problems().isNotEmpty())
     }
+
+    @Test
+    fun pastedKeyTextAndLocalhostAreRefused() {
+        val pasted = HostEntry("phone", hostName = "127.0.0.1", identityFile = "AAAAB3NzaC1yc2EAAAADAQABAAABgQC")
+        assertTrue(pasted.problems().containsKey("identityFile"))
+        assertTrue(HostEntry("phone", hostName = "127.0.0.1", identityFile = "ssh-ed25519").problems().containsKey("identityFile"))
+        assertTrue(HostEntry("phone", hostName = "127.0.0.1", identityFile = "~/.ssh/id_ed25519").problems().isEmpty())
+        assertTrue(HostEntry("phone", hostName = "LocalHost").problems().containsKey("hostName"))
+    }
+
+    @Test
+    fun defaultsTurnOffOnlyThePostQuantumWarning() {
+        assertTrue(SshConfig().render().contains("  WarnWeakCrypto no-pq-kex\n"))
+    }
 }

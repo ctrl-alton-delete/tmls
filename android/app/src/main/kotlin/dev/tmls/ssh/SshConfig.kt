@@ -16,6 +16,7 @@ package dev.tmls.ssh
  * Host *
  *   User alton
  *   StrictHostKeyChecking accept-new
+ *   WarnWeakCrypto no-pq-kex
  * # <<< tmls defaults
  * ```
  *
@@ -59,6 +60,10 @@ data class SshConfig(
         append("Host *\n")
         if (defaultUser.isNotEmpty()) append("  User ").append(defaultUser).append('\n')
         append("  StrictHostKeyChecking ").append(if (strictHostKeys) "yes" else "accept-new").append('\n')
+        // OpenSSH 10.1+ prints a three-line "not using a post-quantum key exchange" warning on
+        // every connection to a server without one (dropbear, z2term's sshd), which then sits on
+        // top of every error the app shows. Only that warning is turned off.
+        append("  WarnWeakCrypto no-pq-kex\n")
         append(DEFAULTS_END).append('\n')
     }
 
@@ -156,9 +161,23 @@ data class HostEntry(
             if (value.any { it.isWhitespace() || it == '"' || it == '#' }) put(field, "no spaces, quotes or #")
         }
         plain("hostName", hostName)
+        if (hostName.equals("localhost", ignoreCase = true) || hostName.equals("localhost.localdomain", ignoreCase = true)) {
+            put("hostName", "use 127.0.0.1 for this phone: localhost can resolve to ::1, where the phone's sshd may not listen (HOST-7)")
+        }
         plain("user", user)
         plain("identityFile", identityFile)
+        if (looksLikeKeyText(identityFile)) put("identityFile", "that is key text, not a key file: choose one of the app's keys")
         plain("proxyJump", proxyJump)
         if (port != null && port !in 1..65535) put("port", "1–65535")
     }
+}
+
+/**
+ * A pasted public or private key instead of a file name: `ssh-rsa AAAA…`, `ecdsa-…`, `sk-…`,
+ * the base64 alone (`AAAAB3Nza…`), or a PEM header.
+ */
+fun looksLikeKeyText(value: String): Boolean {
+    val v = value.trim()
+    return v.startsWith("ssh-") || v.startsWith("ecdsa-") || v.startsWith("sk-") ||
+        v.startsWith("AAAA") || v.startsWith("-----BEGIN")
 }

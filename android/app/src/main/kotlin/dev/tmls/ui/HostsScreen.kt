@@ -115,14 +115,25 @@ private fun HostEditor(
         Field(
             "HostName", hostName, { hostName = it }, problems["hostName"], "hostname",
             help = "The full Tailscale name (box.your-tailnet.ts.net) or 100.x.y.z address, or a LAN name/IP. " +
-                "Leave empty only if the name above is itself a real DNS name.",
+                "For this phone: 127.0.0.1 (not localhost). Leave empty only if the name above is itself a real DNS name.",
         )
         Field("User", user, { user = it }, problems["user"], "user", help = "Empty: the default user from Settings.")
         Field("Port", port, { port = it }, problems["port"], "port", keyboard = KeyboardType.Number, help = "Empty: 22.")
+        // a choice of the app's keys, not free text: a pasted key's text is not a file (HOST-3)
         Column {
-            Field("Key (IdentityFile)", identity, { identity = it }, problems["identityFile"], "identity",
-                help = "Empty: ssh tries ~/.ssh/id_ed25519 and its other defaults. Tailscale SSH needs no key.")
-            TextButton(onClick = { keyMenu = true }, enabled = keys.isNotEmpty()) { Text("Choose a key") }
+            Text("Key", style = MaterialTheme.typography.labelLarge)
+            Text(
+                keys.firstOrNull { it.configPath == identity }?.name ?: identity.ifEmpty { "ssh's defaults (~/.ssh/id_ed25519, …)" },
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                modifier = Modifier.testTag("identity"),
+            )
+            problems["identityFile"]?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            Text(
+                if (keys.isEmpty()) "No keys in the app yet: make or import one under Keys. Tailscale SSH needs no key."
+                else "Tailscale SSH needs no key. The host needs the key's public half in its authorized_keys.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = { keyMenu = true }) { Text("Choose a key") }
             DropdownMenu(expanded = keyMenu, onDismissRequest = { keyMenu = false }) {
                 DropdownMenuItem(text = { Text("(ssh's defaults)") }, onClick = { identity = ""; keyMenu = false })
                 keys.forEach { k -> DropdownMenuItem(text = { Text(k.name) }, onClick = { identity = k.configPath; keyMenu = false }) }

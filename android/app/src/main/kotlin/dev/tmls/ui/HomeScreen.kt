@@ -132,7 +132,7 @@ fun HomeScreen(
                             }
                         }
                     },
-                    onFailure = { Text("Could not list sessions: ${it.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) },
+                    onFailure = { ErrorText("Could not list sessions", it.message) },
                 )
             }
             OutlinedTextField(

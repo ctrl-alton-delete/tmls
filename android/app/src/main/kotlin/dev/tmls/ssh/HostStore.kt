@@ -42,9 +42,13 @@ class HostStore(tools: BundledTools) {
     fun saveDefaults(defaultUser: String, strictHostKeys: Boolean) =
         saveConfig(config().copy(defaultUser = defaultUser.trim(), strictHostKeys = strictHostKeys))
 
-    /** Makes sure the defaults section exists (accept-new, SEC-5) without touching anything else. */
+    /**
+     * Makes sure the defaults section exists and is current (accept-new, SEC-5; WarnWeakCrypto,
+     * added after M2's first build) without touching anything else.
+     */
     fun ensureDefaults() {
         val raw = rawConfig()
-        if (!raw.contains(SshConfig.DEFAULTS_BEGIN)) saveConfig(SshConfig.parse(raw))
+        val defaults = raw.substringAfter(SshConfig.DEFAULTS_BEGIN, "")
+        if (defaults.isEmpty() || !defaults.contains("WarnWeakCrypto")) saveConfig(SshConfig.parse(raw))
     }
 }
