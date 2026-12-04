@@ -221,7 +221,9 @@ The first build Alton can use daily: one tab per host session, good keys. No Rus
      the same alias updates it rather than adding a second) → listed first as this phone; with
      z2term's sshd stopped it shows offline with the setup help.
   7. An offline host (e.g. cachyos off) shows `· offline` and does not slow the others.
-- **Exit:** scenario S1 and S5 work; three hosts (desktop, cachyos, phone) in one list.
+- **Phone results (2026-12-03, CI APK of 22a920d on the Fairphone):** all 7 checks above pass.
+- **Exit:** scenario S1 and S5 work; three hosts (desktop, cachyos, phone) in one list ✅
+  (2026-12-03). **M3 done.**
 
 ### M4 — Agent status, notifications, background service (5–7 days)
 
